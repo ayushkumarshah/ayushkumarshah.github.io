@@ -2,9 +2,8 @@
  * Encrypted H-1B interview companion.
  * The server only holds ciphertext. The passphrase derives an AES-256-GCM key
  * (PBKDF2-SHA256) in the browser; content and documents are decrypted in memory.
- * The derived key is kept in sessionStorage for this tab only, or in
- * localStorage when "Remember on this device" is ticked (the passphrase itself
- * is never stored). Pressing Lock forgets it everywhere. To-do ticks and practice ratings are stored in
+ * The derived key is kept in sessionStorage for this tab only (closing the tab
+ * or pressing Lock forgets it). To-do ticks and practice ratings are stored in
  * localStorage as opaque ids and booleans.
  */
 (function () {
@@ -12,7 +11,6 @@
 
   var MAGIC = "H1BV1";
   var SESSION_KEY = "h1b-session-key";
-  var REMEMBER_KEY = "h1b-remember-key";
   var TODO_KEY = "h1b-todo-v1";
   var QA_KEY = "h1b-qa-v1";
   var $ = function (id) { return document.getElementById(id); };
@@ -78,22 +76,13 @@
       return decryptUrl(meta.content, key);
     }).then(function (plain) { return JSON.parse(new TextDecoder().decode(plain)); });
   }
-  function forgetKey() {
-    try { sessionStorage.removeItem(SESSION_KEY); } catch (e) { /* ignore */ }
-    try { localStorage.removeItem(REMEMBER_KEY); } catch (e) { /* ignore */ }
-  }
-  function unlockWithPassword(password, remember) {
+  function unlockWithPassword(password) {
     return fetchOk("vault/meta.json").then(function (r) { return r.json(); }).then(function (meta) {
       return deriveKey(password, meta);
     }).then(function (key) {
       return loadBundle(key).then(function (bundle) {
         return crypto.subtle.exportKey("raw", key).then(function (raw) {
-          var b64 = bytesToB64(new Uint8Array(raw));
-          try { sessionStorage.setItem(SESSION_KEY, b64); } catch (e) { /* blocked */ }
-          try {
-            if (remember) localStorage.setItem(REMEMBER_KEY, b64);
-            else localStorage.removeItem(REMEMBER_KEY);
-          } catch (e) { /* blocked */ }
+          try { sessionStorage.setItem(SESSION_KEY, bytesToB64(new Uint8Array(raw))); } catch (e) { /* blocked */ }
           return { key: key, bundle: bundle };
         });
       });
@@ -575,7 +564,7 @@
   }
 
   function lock() {
-    forgetKey();
+    try { sessionStorage.removeItem(SESSION_KEY); } catch (e) { /* ignore */ }
     window.location.reload();
   }
 
@@ -603,7 +592,7 @@
     var input = $("password"), button = e.target.querySelector("button");
     button.disabled = true;
     $("gateMessage").textContent = "Unlocking…";
-    unlockWithPassword(input.value.trim(), $("remember").checked).then(function (result) {
+    unlockWithPassword(input.value.trim()).then(function (result) {
       input.value = "";
       $("gateMessage").textContent = "";
       start(result);
@@ -613,11 +602,14 @@
     });
   });
 
+  // Clear any key left by the removed "remember on this device" option.
+  try { localStorage.removeItem("h1b-remember-key"); } catch (e) { /* ignore */ }
+
   var saved = null;
-  try { saved = sessionStorage.getItem(SESSION_KEY) || localStorage.getItem(REMEMBER_KEY); } catch (e) { /* ignore */ }
+  try { saved = sessionStorage.getItem(SESSION_KEY); } catch (e) { /* ignore */ }
   if (saved) {
     importRawKey(saved).then(function (key) {
       return loadBundle(key).then(function (bundle) { start({ key: key, bundle: bundle }); });
-    }).catch(forgetKey);
+    }).catch(function () { try { sessionStorage.removeItem(SESSION_KEY); } catch (e) { /* ignore */ } });
   }
 })();
