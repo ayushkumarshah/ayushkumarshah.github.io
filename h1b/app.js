@@ -4,17 +4,22 @@
  * (PBKDF2-SHA256) in the browser; content and documents are decrypted in memory.
  * The derived key is kept in sessionStorage for this tab only (closing the tab
  * or pressing Lock forgets it). To-do ticks and practice ratings are stored in
- * localStorage as opaque ids and booleans.
+ * localStorage as opaque ids, and synced between devices through an Apps Script
+ * store (h1b-backend/) as one blob encrypted with a key derived from the
+ * passphrase. The store sees only ciphertext and a passphrase-derived sync id.
  */
 (function () {
   "use strict";
 
   var MAGIC = "H1BV1";
   var SESSION_KEY = "h1b-session-key";
-  var TODO_KEY = "h1b-todo-v1";
-  var QA_KEY = "h1b-qa-v1";
+  var TODO_KEY = "h1b-todo-v1";   // legacy per-device ticks, migrated into DOC_KEY
+  var QA_KEY = "h1b-qa-v1";       // legacy per-device ratings, migrated into DOC_KEY
+  var DOC_KEY = "h1b-progress-v2";
+  // Apps Script web app /exec URL (see h1b-backend/DEPLOY.md). Empty disables sync.
+  var SYNC_URL = "https://script.google.com/macros/s/AKfycbwK7dZxl1CBshKLKTse1FMTHl-pL0pK12ha_yIsAjmyqRKU2x2HDhiCtRFDSXVTd-tv/exec";
   var $ = function (id) { return document.getElementById(id); };
-  var state = { key: null, bundle: null, cards: [], index: 0, urls: [], ticks: {}, rated: {} };
+  var state = { key: null, bundle: null, cards: [], index: 0, urls: [], ticks: {}, rated: {}, doc: null, refreshPractice: null };
 
   /* ---------- storage helpers ---------- */
 
@@ -82,12 +87,173 @@
     }).then(function (key) {
       return loadBundle(key).then(function (bundle) {
         return crypto.subtle.exportKey("raw", key).then(function (raw) {
-          try { sessionStorage.setItem(SESSION_KEY, bytesToB64(new Uint8Array(raw))); } catch (e) { /* blocked */ }
-          return { key: key, bundle: bundle };
+          var rawB64 = bytesToB64(new Uint8Array(raw));
+          try { sessionStorage.setItem(SESSION_KEY, rawB64); } catch (e) { /* blocked */ }
+          return { key: key, bundle: bundle, raw: rawB64 };
         });
       });
     });
   }
+
+
+  /* ---------- progress: local doc + encrypted cross-device sync ---------- */
+  // The doc holds {todo: {id: [value, time]}, qa: {id: [value, time]}}. A value
+  // of null means "cleared". Devices merge per id, keeping the newest entry.
+
+  function emptyDoc() { return { todo: {}, qa: {} }; }
+  function normaliseDoc(doc) {
+    var out = emptyDoc();
+    ["todo", "qa"].forEach(function (section) {
+      var src = (doc && doc[section]) || {};
+      Object.keys(src).forEach(function (id) {
+        var e = src[id];
+        if (Array.isArray(e) && e.length === 2 && typeof e[1] === "number") out[section][id] = e;
+      });
+    });
+    return out;
+  }
+  function loadDoc() {
+    var doc = normaliseDoc(load(DOC_KEY));
+    // One-time migration of the old per-device maps (oldest timestamp, so any
+    // newer change from another device wins).
+    [[TODO_KEY, "todo"], [QA_KEY, "qa"]].forEach(function (pair) {
+      var legacy = load(pair[0]);
+      Object.keys(legacy).forEach(function (id) {
+        if (!doc[pair[1]][id]) doc[pair[1]][id] = [legacy[id], 1];
+      });
+      try { localStorage.removeItem(pair[0]); } catch (e) { /* ignore */ }
+    });
+    save(DOC_KEY, doc);
+    return doc;
+  }
+  function applyDoc() {
+    state.ticks = {}; state.rated = {};
+    Object.keys(state.doc.todo).forEach(function (id) {
+      var v = state.doc.todo[id][0];
+      if (v !== null) state.ticks[id] = v;
+    });
+    Object.keys(state.doc.qa).forEach(function (id) {
+      var v = state.doc.qa[id][0];
+      if (v !== null) state.rated[id] = v;
+    });
+  }
+  function setEntry(section, id, value) {
+    state.doc[section][id] = [value, Date.now()];
+    save(DOC_KEY, state.doc);
+    applyDoc();
+    scheduleSync();
+  }
+  function sameEntry(a, b) { return !!a && !!b && a[0] === b[0] && a[1] === b[1]; }
+  // Newest entry per id wins; ties keep the local entry.
+  function mergeDocs(local, remote) {
+    var doc = emptyDoc(), localChanged = false, remoteChanged = false;
+    ["todo", "qa"].forEach(function (section) {
+      var a = local[section], b = remote[section], ids = {};
+      Object.keys(a).concat(Object.keys(b)).forEach(function (id) { ids[id] = true; });
+      Object.keys(ids).forEach(function (id) {
+        var pick = !b[id] || (a[id] && a[id][1] >= b[id][1]) ? a[id] : b[id];
+        doc[section][id] = pick;
+        if (!sameEntry(pick, a[id])) localChanged = true;
+        if (!sameEntry(pick, b[id])) remoteChanged = true;
+      });
+    });
+    return { doc: doc, localChanged: localChanged, remoteChanged: remoteChanged };
+  }
+
+  var sync = { id: null, key: null, busy: false, again: false, timer: null };
+
+  function hex(buffer) {
+    return Array.prototype.map.call(new Uint8Array(buffer), function (b) { return ("0" + b.toString(16)).slice(-2); }).join("");
+  }
+  // Two independent values from the vault key: a sync id (proves the passphrase
+  // to the store) and an AES key for the progress blob.
+  function setupSync(rawB64) {
+    if (!SYNC_URL || !rawB64) return Promise.resolve(false);
+    var params = function (info) {
+      return { name: "HKDF", hash: "SHA-256", salt: new Uint8Array(0), info: new TextEncoder().encode(info) };
+    };
+    return crypto.subtle.importKey("raw", b64ToBytes(rawB64), "HKDF", false, ["deriveBits", "deriveKey"])
+      .then(function (base) {
+        return Promise.all([
+          crypto.subtle.deriveBits(params("h1b-sync-id-v1"), base, 256),
+          crypto.subtle.deriveKey(params("h1b-sync-enc-v1"), base, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"])
+        ]);
+      }).then(function (r) { sync.id = hex(r[0]); sync.key = r[1]; return true; });
+  }
+  function encryptDoc(doc) {
+    var iv = crypto.getRandomValues(new Uint8Array(12));
+    return crypto.subtle.encrypt({ name: "AES-GCM", iv: iv }, sync.key, new TextEncoder().encode(JSON.stringify(doc)))
+      .then(function (ct) {
+        var out = new Uint8Array(12 + ct.byteLength);
+        out.set(iv); out.set(new Uint8Array(ct), 12);
+        return bytesToB64(out);
+      });
+  }
+  function decryptDoc(blob) {
+    var bytes = b64ToBytes(blob);
+    return crypto.subtle.decrypt({ name: "AES-GCM", iv: bytes.slice(0, 12) }, sync.key, bytes.slice(12))
+      .then(function (plain) { return normaliseDoc(JSON.parse(new TextDecoder().decode(plain))); });
+  }
+  function syncApi(body) {
+    // text/plain body: a "simple" request, so Apps Script needs no CORS preflight.
+    return fetch(SYNC_URL, { method: "POST", body: JSON.stringify(body), cache: "no-store" })
+      .then(function (r) {
+        if (!r.ok) throw new Error("offline");
+        return r.json();
+      });
+  }
+  function setSyncStatus(text, isError) {
+    var s = $("syncStatus");
+    s.hidden = false; s.textContent = text;
+    s.classList.toggle("error", !!isError);
+  }
+  function reconcile(res, tries) {
+    if (!res.ok && res.error !== "conflict") throw new Error(res.error || "failed");
+    return (res.blob ? decryptDoc(res.blob) : Promise.resolve(emptyDoc())).then(function (remote) {
+      var m = mergeDocs(state.doc, remote);
+      state.doc = m.doc;
+      if (m.localChanged) {
+        save(DOC_KEY, state.doc); applyDoc();
+        renderTodos(); renderMissing();
+        if (state.refreshPractice) state.refreshPractice();
+      }
+      if (!m.remoteChanged) return null;
+      return encryptDoc(state.doc).then(function (blob) {
+        return syncApi({ action: "put", id: sync.id, baseRev: res.rev, blob: blob });
+      }).then(function (put) {
+        if (put.ok) return null;
+        if (put.error === "conflict" && tries > 1) return reconcile(put, tries - 1);
+        throw new Error(put.error || "failed");
+      });
+    });
+  }
+  function runSync() {
+    clearTimeout(sync.timer); sync.timer = null;
+    if (!sync.id) return;
+    if (sync.busy) { sync.again = true; return; }
+    sync.busy = true;
+    setSyncStatus("Syncing…");
+    syncApi({ action: "get", id: sync.id }).then(function (res) { return reconcile(res, 3); })
+      .then(function () { setSyncStatus("Synced"); }, function (err) {
+        var msg = err && err.message;
+        setSyncStatus(msg === "unauthorized" ? "Sync not paired" : msg === "offline" ? "Offline, saved here" : "Sync failed", true);
+      })
+      .then(function () {
+        sync.busy = false;
+        if (sync.again) { sync.again = false; runSync(); }
+      });
+  }
+  function scheduleSync() {
+    if (!sync.id) return;
+    clearTimeout(sync.timer);
+    setSyncStatus("Saving…");
+    sync.timer = setTimeout(runSync, 800);
+  }
+  document.addEventListener("visibilitychange", function () {
+    if (document.visibilityState === "visible") runSync();
+    else if (sync.timer) runSync();   // flush a pending save when leaving the tab
+  });
+  window.addEventListener("online", runSync);
 
   /* ---------- navigation ---------- */
 
@@ -252,8 +418,7 @@
     var c = el("input", "tickbox");
     c.type = "checkbox"; c.checked = checked;
     c.addEventListener("change", function () {
-      state.ticks[id] = c.checked;
-      save(TODO_KEY, state.ticks);
+      setEntry("todo", id, c.checked);
       renderTodos();
     });
     return c;
@@ -381,10 +546,11 @@
     function rate(value) {
       var q = state.cards[state.index];
       if (!q) return;
-      state.rated[q.id] = value; save(QA_KEY, state.rated);
+      setEntry("qa", q.id, value);
       state.index = (state.index + 1) % Math.max(1, state.cards.length);
       show(); renderList();
     }
+    state.refreshPractice = function () { show(); renderList(); };
     select.addEventListener("change", pick);
     $("revealBtn").addEventListener("click", function () {
       var a = $("flashA"); a.hidden = !a.hidden;
@@ -549,8 +715,8 @@
   function start(result) {
     state.key = result.key;
     state.bundle = result.bundle;
-    state.ticks = load(TODO_KEY);
-    state.rated = load(QA_KEY);
+    state.doc = loadDoc();
+    applyDoc();
     $("gate").hidden = true;
     $("app").hidden = false;
     renderHome(result.bundle);
@@ -561,6 +727,8 @@
     renderDocs(result.bundle);
     setupSearch();
     $("footer").textContent = "Content updated " + new Date(result.bundle.generated).toLocaleString();
+    setupSync(result.raw).then(function (on) { if (on) runSync(); })
+      .catch(function () { setSyncStatus("Sync failed", true); });
   }
 
   function lock() {
@@ -576,8 +744,9 @@
   });
   $("openOnly").addEventListener("change", renderTodos);
   $("resetTicks").addEventListener("click", function () {
-    if (!confirm("Clear the ticks saved on this device and go back to the checklist file's state?")) return;
-    state.ticks = {}; save(TODO_KEY, state.ticks); renderTodos(); renderMissing();
+    if (!confirm("Clear your ticks on all your devices and go back to the checklist file's state?")) return;
+    Object.keys(state.doc.todo).forEach(function (id) { setEntry("todo", id, null); });
+    renderTodos(); renderMissing();
   });
   document.addEventListener("change", function (e) {
     if (e.target.classList && e.target.classList.contains("tickbox")) renderMissing();
@@ -609,7 +778,7 @@
   try { saved = sessionStorage.getItem(SESSION_KEY); } catch (e) { /* ignore */ }
   if (saved) {
     importRawKey(saved).then(function (key) {
-      return loadBundle(key).then(function (bundle) { start({ key: key, bundle: bundle }); });
+      return loadBundle(key).then(function (bundle) { start({ key: key, bundle: bundle, raw: saved }); });
     }).catch(function () { try { sessionStorage.removeItem(SESSION_KEY); } catch (e) { /* ignore */ } });
   }
 })();

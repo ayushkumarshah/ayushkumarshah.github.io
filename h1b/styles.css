@@ -36,6 +36,9 @@ a { color: var(--navy-2); }
 .top { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; justify-content: space-between; padding: .8rem 1.1rem; background: var(--navy); color: #fff; }
 .brand { font-family: var(--serif); font-size: 1.15rem; font-weight: 600; }
 .brand span { color: var(--gold); font-weight: 400; }
+.top-actions { display: flex; align-items: center; gap: .7rem; }
+.sync-status { font-size: .75rem; color: rgba(255,255,255,.7); }
+.sync-status.error { color: var(--gold); }
 .lock-btn { border: 1px solid rgba(255,255,255,.4); background: transparent; color: #fff; border-radius: 8px; padding: .3rem .8rem; cursor: pointer; }
 .tabs { position: sticky; top: 52px; z-index: 4; display: flex; gap: .25rem; overflow-x: auto; padding: .5rem .8rem; background: var(--card); border-bottom: 1px solid var(--line); }
 .tabs button { flex: none; border: 0; background: none; padding: .45rem .85rem; border-radius: 999px; color: var(--ink-soft); font-weight: 600; cursor: pointer; }

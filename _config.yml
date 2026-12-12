@@ -163,6 +163,7 @@ exclude:
   - birthday-backend
   - gulpfile.js
   - health-backend
+  - h1b-backend
   - health-frontend
   - log
   - node_modules

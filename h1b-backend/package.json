@@ -1,0 +1,16 @@
+{
+  "name": "h1b-backend",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Apps Script store for the /h1b page's encrypted to-do and practice sync",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "test": "vitest run --globals"
+  },
+  "devDependencies": {
+    "@google/clasp": "^3.3.0",
+    "vitest": "^3.2.7"
+  }
+}
