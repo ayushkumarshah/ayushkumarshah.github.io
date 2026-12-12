@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="robots" content="noindex, nofollow, noarchive">
+  <meta name="referrer" content="no-referrer">
+  <meta name="theme-color" content="#14213d">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; frame-src blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>Private</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2314213d'/%3E%3Cpath d='M22 30v-6a10 10 0 0 1 20 0v6' stroke='%23f2b84b' stroke-width='5' fill='none'/%3E%3Crect x='17' y='30' width='30' height='22' rx='4' fill='%23f2b84b'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <section class="gate" id="gate">
+    <form class="gate-card" id="loginForm" autocomplete="on">
+      <div class="lock" aria-hidden="true"></div>
+      <h1>Private</h1>
+      <p class="gate-copy">This page is encrypted. Enter the passphrase to unlock it on this device.</p>
+      <input name="username" autocomplete="username" value="h1b" hidden>
+      <label for="password">Passphrase</label>
+      <div class="password-row">
+        <input id="password" name="password" type="password" autocomplete="current-password" autocapitalize="off" spellcheck="false" required>
+        <button type="submit">Unlock</button>
+      </div>
+      <p class="gate-message" id="gateMessage" role="status" aria-live="polite"></p>
+    </form>
+  </section>
+
+  <div class="app" id="app" hidden>
+    <header class="top">
+      <div class="brand">H-1B Interview <span>Kathmandu</span></div>
+      <button class="lock-btn" id="lockBtn" type="button">Lock</button>
+    </header>
+    <nav class="tabs" id="tabs">
+      <button data-tab="home" class="active" type="button">Overview</button>
+      <button data-tab="todo" type="button">To-do <span class="badge" id="todoBadge"></span></button>
+      <button data-tab="practice" type="button">Practice</button>
+      <button data-tab="guide" type="button">Guide</button>
+      <button data-tab="docs" type="button">Documents</button>
+      <button data-tab="search" type="button">Search</button>
+    </nav>
+    <main>
+      <!-- Overview -->
+      <section class="tab active" data-panel="home">
+        <div class="hero">
+          <p class="eyebrow">Visa interview</p>
+          <div class="countdown" id="countdown"></div>
+          <p class="hero-when" id="heroWhen"></p>
+          <p class="hero-venue" id="heroVenue"></p>
+        </div>
+        <div class="grid2">
+          <div class="panel">
+            <h2 class="h">Progress</h2>
+            <div id="progress"></div>
+          </div>
+          <div class="panel">
+            <h2 class="h">Next up</h2>
+            <ol class="nextup" id="nextUp"></ol>
+            <button class="link-btn" data-goto="todo" type="button">Open full to-do list</button>
+          </div>
+        </div>
+        <h2 class="h">Timeline</h2>
+        <ol class="milestones" id="milestones"></ol>
+        <h2 class="h">Key numbers <small>tap to copy</small></h2>
+        <div id="facts"></div>
+        <details class="fold">
+          <summary>Full case summary (appointment and "your case in one page")</summary>
+          <div class="prose" id="overview"></div>
+        </details>
+      </section>
+
+      <!-- To-do -->
+      <section class="tab" data-panel="todo">
+        <div class="todo-bar">
+          <label class="switch"><input type="checkbox" id="openOnly"> Open items only</label>
+          <button id="resetTicks" type="button">Reset my ticks</button>
+        </div>
+        <p class="note">Ticks are saved on this device. Items marked done in the checklist file are pre-ticked. <b>R</b> = required, <b>C</b> = commonly asked, <b>N</b> = nice to have.</p>
+        <div id="todoList"></div>
+      </section>
+
+      <!-- Practice -->
+      <section class="tab" data-panel="practice">
+        <div class="practice-bar">
+          <select id="catFilter" aria-label="Category"></select>
+          <button id="shuffleBtn" type="button">Shuffle</button>
+          <button id="listBtn" type="button">Show all</button>
+        </div>
+        <div class="card-wrap" id="cardWrap">
+          <p class="card-count" id="cardCount"></p>
+          <div class="flash" id="flash">
+            <p class="flash-cat" id="flashCat"></p>
+            <p class="flash-q" id="flashQ"></p>
+            <p class="flash-a" id="flashA" hidden></p>
+          </div>
+          <div class="flash-nav">
+            <button id="prevBtn" type="button">Back</button>
+            <button id="revealBtn" class="primary" type="button">Show answer</button>
+            <button id="nextBtn" type="button">Next</button>
+          </div>
+          <div class="rate" id="rate">
+            <button id="workBtn" type="button">Needs work</button>
+            <button id="gotBtn" type="button">Got it</button>
+          </div>
+          <p class="hint">Say your answer out loud first, in one or two sentences, then check it. Answers must match your DS-160 and petition.</p>
+        </div>
+        <div class="qa-list" id="qaList" hidden></div>
+      </section>
+
+      <!-- Guide -->
+      <section class="tab" data-panel="guide">
+        <nav class="toc" id="toc"></nav>
+        <div class="prose" id="guide"></div>
+        <h2 class="h" id="duties-head">Job duties (for explaining your work)</h2>
+        <div class="prose" id="duties"></div>
+      </section>
+
+      <!-- Documents -->
+      <section class="tab" data-panel="docs">
+        <div class="missing" id="missing"></div>
+        <input class="filter" id="docFilter" type="search" placeholder="Filter documents…" aria-label="Filter documents">
+        <p class="note">Files are decrypted on this device only when you open them. Passport scan, photo, tax returns, W-2 and housing papers are kept off the website.</p>
+        <div id="docs"></div>
+      </section>
+
+      <!-- Search -->
+      <section class="tab" data-panel="search">
+        <input class="filter" id="searchBox" type="search" placeholder="Search guide, questions, to-dos, documents, numbers…" aria-label="Search">
+        <div id="results"></div>
+      </section>
+
+      <p class="footer" id="footer"></p>
+    </main>
+    <button class="totop" id="toTop" type="button" aria-label="Back to top">↑</button>
+    <div class="toast" id="toast" hidden></div>
+  </div>
+
+  <div class="viewer" id="viewer" hidden>
+    <div class="viewer-bar">
+      <span id="viewerTitle"></span>
+      <a id="viewerOpen" target="_blank" rel="noopener">Open</a>
+      <a id="viewerSave">Save</a>
+      <button id="viewerClose" type="button">Close</button>
+    </div>
+    <div class="viewer-body" id="viewerBody"></div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

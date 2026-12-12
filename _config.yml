@@ -219,6 +219,11 @@ defaults:
       path: "bday2026"
     values:
       sitemap: false
+  # h1b - encrypted private page: keep out of the public sitemap
+  - scope:
+      path: "h1b"
+    values:
+      sitemap: false
   # _posts
   - scope:
       path: ""
