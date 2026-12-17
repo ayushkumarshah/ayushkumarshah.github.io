@@ -183,6 +183,7 @@ main { max-width: 920px; margin: 0 auto; padding: 1.2rem 1rem 3rem; }
 .cat { display: inline-block; min-width: 1.3rem; text-align: center; margin-right: .45rem; border-radius: 5px; font-size: .7rem; font-weight: 800; line-height: 1.2rem; color: #fff; }
 .cat-R { background: var(--red); }
 .cat-C { background: var(--navy-2); }
+.cat-F { background: #b7791f; }
 .cat-N { background: #8a8f9c; }
 
 .rate { display: flex; gap: .5rem; margin-top: .5rem; }
