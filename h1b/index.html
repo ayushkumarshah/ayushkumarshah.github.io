@@ -9,7 +9,7 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; frame-src blob:; connect-src 'self' https://script.google.com https://script.googleusercontent.com; object-src 'none'; base-uri 'none'; form-action 'none'">
   <title>Private</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2314213d'/%3E%3Cpath d='M22 30v-6a10 10 0 0 1 20 0v6' stroke='%23f2b84b' stroke-width='5' fill='none'/%3E%3Crect x='17' y='30' width='30' height='22' rx='4' fill='%23f2b84b'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="styles.css?v=6">
+  <link rel="stylesheet" href="styles.css?v=7">
 </head>
 <body>
   <section class="gate" id="gate">
@@ -46,6 +46,7 @@
     <main>
       <!-- Overview -->
       <section class="tab active" data-panel="home">
+        <div class="status-card" id="visaStatus" hidden></div>
         <div class="hero">
           <p class="eyebrow">Visa interview</p>
           <div class="countdown" id="countdown"></div>
@@ -149,6 +150,6 @@
     <div class="viewer-body" id="viewerBody"></div>
   </div>
 
-  <script src="app.js?v=5"></script>
+  <script src="app.js?v=6"></script>
 </body>
 </html>

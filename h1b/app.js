@@ -298,12 +298,13 @@
     map.href = bundle.venue.map; map.target = "_blank"; map.rel = "noopener noreferrer";
     venue.appendChild(map);
     $("overview").innerHTML = bundle.overview;
+    renderStatus(bundle.status);
     renderFacts(bundle.facts);
 
     function tick() {
       var now = Date.now(), diff = target - now, box = $("countdown");
       if (diff <= 0) {
-        box.innerHTML = '<span class="done">Interview time has passed. Good luck!</span>';
+        box.innerHTML = '<span class="done">Interview done</span>';
       } else {
         box.innerHTML = [[Math.floor(diff / 864e5), "days"], [Math.floor(diff % 864e5 / 36e5), "hours"],
           [Math.floor(diff % 36e5 / 6e4), "min"], [Math.floor(diff % 6e4 / 1e3), "sec"]].map(function (p) {
@@ -324,6 +325,77 @@
     }
     tick();
     setInterval(tick, 1000);
+  }
+
+  function copyText(value, label) {
+    if (!navigator.clipboard) { toast("Copy not supported here"); return; }
+    navigator.clipboard.writeText(value).then(function () { toast("Copied: " + (label || value)); });
+  }
+
+  function copyCard(f) {
+    var card = el("button", "fact");
+    card.type = "button";
+    card.appendChild(el("span", "fact-label", f.label));
+    card.appendChild(el("span", "fact-value", f.value));
+    card.addEventListener("click", function () { copyText(f.value); });
+    return card;
+  }
+
+  /* Post-interview visa status (221(g)) with CEAC fields to copy. */
+  function renderStatus(status) {
+    var box = $("visaStatus");
+    if (!status) { box.hidden = true; return; }
+    box.hidden = false;
+    box.innerHTML = "";
+    var head = el("div", "status-head");
+    head.appendChild(el("span", "status-pill", status.state));
+    head.appendChild(el("h2", "status-title", status.headline));
+    box.appendChild(head);
+    var days = Math.floor((Date.now() - new Date(status.submitted)) / 864e5);
+    box.appendChild(el("p", "status-days", days + (days === 1 ? " day" : " days") + " since you submitted the review email"));
+    box.appendChild(el("p", "status-summary", status.summary));
+
+    var actions = el("div", "status-actions");
+    var open = el("a", "status-btn primary", "Check status on CEAC ↗");
+    open.href = status.ceac_url; open.target = "_blank"; open.rel = "noopener noreferrer";
+    actions.appendChild(open);
+    var all = el("button", "status-btn", "Copy all CEAC fields");
+    all.type = "button";
+    all.addEventListener("click", function () {
+      copyText(status.fields.map(function (f) { return f.label + ": " + f.value; }).join("\n"), "all CEAC fields");
+    });
+    actions.appendChild(all);
+    box.appendChild(actions);
+
+    box.appendChild(el("h3", "fact-group", "CEAC fields (tap to copy)"));
+    var grid = el("div", "facts");
+    status.fields.forEach(function (f) { grid.appendChild(copyCard(f)); });
+    box.appendChild(grid);
+
+    box.appendChild(el("h3", "fact-group", "221(g) contacts (tap to copy)"));
+    grid = el("div", "facts");
+    status.email.forEach(function (f) { grid.appendChild(copyCard(f)); });
+    box.appendChild(grid);
+
+    box.appendChild(el("h3", "fact-group", "Status log"));
+    var log = el("ol", "status-log");
+    status.log.forEach(function (e) {
+      var li = el("li");
+      li.appendChild(el("span", "log-status", e.status));
+      li.appendChild(el("span", "log-when", e.when));
+      li.appendChild(el("span", "log-note", e.note));
+      log.appendChild(li);
+    });
+    box.appendChild(log);
+
+    var links = el("p", "status-links");
+    status.links.forEach(function (l, i) {
+      if (i) links.appendChild(document.createTextNode(" · "));
+      var a = el("a", "", l.label);
+      a.href = l.url; a.target = "_blank"; a.rel = "noopener noreferrer";
+      links.appendChild(a);
+    });
+    box.appendChild(links);
   }
 
   function renderFacts(facts) {

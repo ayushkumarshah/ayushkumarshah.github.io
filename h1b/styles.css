@@ -214,3 +214,21 @@ main { max-width: 920px; margin: 0 auto; padding: 1.2rem 1rem 3rem; }
 @media (max-width: 720px) {
   .grid2 { grid-template-columns: 1fr; }
 }
+
+/* ---------- v7: post-interview visa status ---------- */
+.status-card { background: var(--card); border: 2px solid #c05621; border-radius: 18px; padding: 1rem 1.1rem 1.1rem; margin-bottom: 1rem; }
+.status-head { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; }
+.status-pill { background: #c05621; color: #fff; font-weight: 700; font-size: .78rem; letter-spacing: .04em; padding: .25rem .6rem; border-radius: 999px; }
+.status-title { font-family: var(--serif); color: var(--navy); margin: 0; font-size: 1.3rem; }
+.status-days { margin: .5rem 0 0; font-weight: 600; color: var(--navy-2); }
+.status-summary { margin: .35rem 0 .8rem; color: var(--ink-soft); font-size: .92rem; }
+.status-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+.status-btn { display: inline-block; border: 1px solid var(--navy-2); background: var(--card); color: var(--navy); border-radius: 10px; padding: .55rem .9rem; font-weight: 600; font-size: .92rem; text-decoration: none; cursor: pointer; }
+.status-btn.primary { background: var(--navy); color: #fff; border-color: var(--navy); }
+.status-log { list-style: none; padding: 0; margin: 0; display: grid; gap: .4rem; }
+.status-log li { display: grid; grid-template-columns: 6.5rem 1fr; gap: .1rem .7rem; border-left: 3px solid var(--line); padding: .2rem .6rem; }
+.status-log li:first-child { border-left-color: #c05621; }
+.log-status { font-weight: 700; color: var(--navy); grid-row: span 2; }
+.log-when { font-size: .8rem; color: var(--ink-soft); }
+.log-note { font-size: .88rem; }
+.status-links { margin: .9rem 0 0; font-size: .9rem; }
