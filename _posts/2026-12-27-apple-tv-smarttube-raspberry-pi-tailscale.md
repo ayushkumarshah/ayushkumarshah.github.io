@@ -1,13 +1,14 @@
 ---
-title: "Pairing an Apple TV in Kathmandu with a Raspberry Pi in Irvine"
+title: "Installing SmartTube on Apple TV with Tailscale and a Raspberry Pi in California"
 date: 2026-12-27 12:00
+last_modified_at: 2026-12-28
 categories: [raspberry-pi]
-summary: "How I installed SmartTube over Tailscale, recovered from a failed pairing, and tested seven-day signing renewals on the same Pi that runs my DNS."
+summary: "I paired my Apple TV in Nepal with a Pi in California, recovered from a failed PIN exchange and verified that SmartTube stayed signed in after a remote refresh."
 tags: [raspberry-pi, apple-tv, smarttube, tailscale, pihole, docker, tvos]
 author: Ayush Kumar Shah
 ---
 
-The first time I saw a PIN on the TV in Kathmandu, I typed it into the dashboard on my Mac. Pairing failed. Seven seconds separated two requests in the log on my Raspberry Pi, half a world away in Irvine. I had two pairing sessions open.
+The first time I saw a PIN on the TV in Nepal, I typed it into the dashboard on my Mac. Pairing failed. Seven seconds separated two requests in the log on my Raspberry Pi, half a world away in California. I had two pairing sessions open.
 
 That was the hardest part of getting [SmartTube](https://github.com/Lacrowx/smarttube-tvos) running on my Apple TV. The part I'd worried about was whether my old Pi could keep the app signed while still answering DNS queries for my devices.
 
@@ -36,7 +37,7 @@ The Tailscale links work independently of the tunnel. The Pi-hole link assumes i
 
 I tested SmartTube 6.2 on tvOS 27.2.1 with atvloadly 0.9.6. My Raspberry Pi 3 Model B runs 64-bit Debian 13 on a 32 GB microSD card. The [SmartTube 6.2 instructions](https://github.com/Lacrowx/smarttube-tvos/tree/v6.2#install) call for tvOS 27 or later.
 
-1. On the Apple TV, check **Settings → General → About**. Install [Tailscale](https://tailscale.com/docs/install/appletv) and join the same tailnet as the Pi. I left the exit node off.
+1. On the Apple TV, check **Settings → General → About**. Install [Tailscale](https://tailscale.com/docs/install/appletv) and join the same tailnet as the Pi. I left the exit node off. Pairing and signing work without one.
 2. Find both devices in **Tailscale Machines**. I use placeholders for their addresses here.
 3. From the Mac, SSH into the Pi. Run the following checks there, replacing the example value with the TV's Tailscale address.
 
@@ -134,31 +135,4 @@ I refreshed twelve minutes after installing, so the expiration moved by twelve m
 
 My scheduler was set to start trying with one day left. The first **unattended** renewal was still untested when I wrote this. I'll check Activity and the new expiration before the deadline. While the devices are apart, I keep the Pi running and the TV reachable over Tailscale. Back on the same LAN, I'll test local discovery and a manual refresh before relying on it.
 
-## What Pi-hole can tell me about Disney+ and Hulu
-
-I wanted to know whether the Apple TV sent DNS through the Pi. On the Pi, I counted log entries matching its Tailscale addresses without printing anyone's browsing history. Replace both placeholders with the addresses from Machines. If you only have IPv4, omit the second `-v` line.
-
-```bash
-sudo awk -v v4='<TV_TS_IPV4>' \
-  -v v6='<TV_TS_IPV6>' \
-  'NF >= 2 && $(NF-1) == "from" && ($NF == v4 || $NF == v6) { count++ }
-   END { print count+0 }' /var/log/pihole/pihole.log
-```
-
-I got **461 matches** in the current log using an exact address match. That confirms the TV has used Pi-hole. It doesn't say which requests carry ads. DNS filtering works at the hostname level. If an ad and the episode use the same host, denying that host can break both.
-
-### A TV-only experiment I haven't run yet
-
-[One Pi-hole discussion](https://www.reddit.com/r/pihole/comments/1srfusq/blocking_ads_on_disney_plus/) mentions playback jumps. [Another](https://www.reddit.com/r/pihole/comments/1k5zxxf/blocking_ads_on_disney_plus/) reports mixed results across apps. Here's how I'd test those reports without changing filtering for every device.
-
-1. Play a title you can already access. Note the ad break and check **Query Log** filtered to the TV. Keep the tailnet DNS settings unchanged.
-2. In Pi-hole, [create a group](https://docs.pi-hole.net/group_management/example/) called **Apple TV**. Add the TV's observed Tailscale client addresses to it, preserving their existing group memberships.
-3. If the log shows `disneyadvertising.com` or a subdomain, add the wildcard deny entry for `disneyadvertising.com` under **Domains**. Before saving, use the group picker to select **Apple TV** only. Deselect **Default** on the new rule. Leave the client’s existing groups alone.
-4. Reopen Disney+ and replay the same title. Check for blocked requests, skipped dialogue, black screens or buffering. Disable the rule and repeat to see whether the behavior follows the change.
-5. If the subscription and location offer Hulu inside Disney+, try the same show there and in standalone Hulu. Record the results separately. If the log shows a matching host, test the following **regex deny** rule by itself, with the same group restriction.
-
-```text
-^diproton-ads-[^.]+\.hulu\.com\.akadns\.net$
-```
-
-If playback breaks, disable the test rule and reopen the app. If the log shows no relevant requests, I'd stop there. Changing DNS doesn't change the TV's public streaming IP or expand the catalog available in a region.
+**Next experiment:** [Testing Disney+ and Hulu ad blocking on Apple TV with Pi-hole](/2026/12/disney-plus-hulu-pihole-apple-tv/). The same Pi handled DNS for both apps. Only one of them played Hulu shows without ads in my tests.
