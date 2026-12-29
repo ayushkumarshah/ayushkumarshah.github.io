@@ -347,6 +347,7 @@
     if (!status) { box.hidden = true; return; }
     box.hidden = false;
     box.innerHTML = "";
+    box.classList.toggle("ok", status.tone === "ok");
     var head = el("div", "status-head");
     head.appendChild(el("span", "status-pill", status.state));
     head.appendChild(el("h2", "status-title", status.headline));

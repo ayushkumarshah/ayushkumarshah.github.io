@@ -232,3 +232,6 @@ main { max-width: 920px; margin: 0 auto; padding: 1.2rem 1rem 3rem; }
 .log-when { font-size: .8rem; color: var(--ink-soft); }
 .log-note { font-size: .88rem; }
 .status-links { margin: .9rem 0 0; font-size: .9rem; }
+.status-card.ok { border-color: #2f855a; }
+.status-card.ok .status-pill { background: #2f855a; }
+.status-card.ok .status-log li:first-child { border-left-color: #2f855a; }
