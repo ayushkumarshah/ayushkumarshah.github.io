@@ -10,6 +10,8 @@ author: Ayush Kumar Shah
 
 This guide takes you from an Apple TV and a Raspberry Pi on the same Tailscale network to a working [SmartTube](https://github.com/Lacrowx/smarttube-tvos) installation. The Pi runs [atvloadly](https://github.com/bitxeno/atvloadly) to sign, install and renew the app. You can close the laptop once you've checked the first manual refresh.
 
+> **Watching YouTube in Chrome on a laptop?** Start with [uBlock Origin Lite](https://chromewebstore.google.com/detail/ublock-origin-lite/ddkjiahejlhfcafbddmgiahcphecmpfh) and reload YouTube. You can skip SmartTube, signing and the Pi entirely. The extension can also help on Disney+ and Hulu, though some ads may still play. It only filters the browser. The steps below cover the Apple TV app.
+
 My Apple TV was in Nepal and my Raspberry Pi was in California. I got stuck twice. The TV showed a PIN that failed, and the expiration date looked identical after a successful refresh. I'll show you what to check at both points.
 
 ## Before you start

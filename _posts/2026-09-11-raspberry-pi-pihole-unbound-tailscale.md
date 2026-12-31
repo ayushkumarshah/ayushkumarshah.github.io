@@ -28,6 +28,8 @@ I've kept the failures in. They were most of the work, and the reasoning that re
 
 ---
 
+> **Only watching on a laptop?** For YouTube, Disney+ or Hulu in Chrome, the easiest place to start is [uBlock Origin Lite](https://chromewebstore.google.com/detail/ublock-origin-lite/ddkjiahejlhfcafbddmgiahcphecmpfh). Install it and reload the streaming tab. You can skip the Raspberry Pi setup if that covers your needs. Some video ads may still play. The extension applies only to Chrome. Continue below to filter DNS for TVs, phones and other devices on your home network.
+
 ## Choose your starting point
 
 If your Raspberry Pi already boots, you can go straight to the installation. Parts 1–4 tell the story of how I got mine that far.

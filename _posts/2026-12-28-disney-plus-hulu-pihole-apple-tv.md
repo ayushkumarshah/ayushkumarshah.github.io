@@ -10,6 +10,8 @@ author: Ayush Kumar Shah
 
 **For Hulu, the app you open matters.** If your subscription gives you Hulu inside Disney+, open Disney+ and play the Hulu title there. That's where I watched without ads. I still saw ads in the standalone Hulu app.
 
+> **Watching in Chrome on a laptop?** For Hulu, Disney+ and YouTube, try [uBlock Origin Lite](https://chromewebstore.google.com/detail/ublock-origin-lite/ddkjiahejlhfcafbddmgiahcphecmpfh) first. Select **Add to Chrome**, confirm the installation and reload the streaming tab. No Pi-hole or router changes are needed for browser filtering. Some in-stream ads may still play. For native apps, especially on a TV, use the network setup below.
+
 Pi-hole applies the rule wherever it handles DNS. You can include smart TVs, streaming boxes, phones, tablets and computers, or limit it to one device. I verified playback on an Apple TV. Results can vary by app, device, title and region.
 
 ## Before you start
