@@ -1,7 +1,7 @@
 ---
 title: "How to install SmartTube on Apple TV with a Raspberry Pi and Tailscale"
 date: 2026-12-27 12:00
-last_modified_at: 2026-12-28
+last_modified_at: 2026-12-31
 categories: [raspberry-pi]
 summary: "Pair a remote Apple TV, install SmartTube with atvloadly and verify a seven-day signing renewal before you leave the Pi to handle it."
 tags: [raspberry-pi, apple-tv, smarttube, tailscale, pihole, docker, tvos]
@@ -18,10 +18,12 @@ My Apple TV was in Nepal and my Raspberry Pi was in California. I got stuck twic
 |---|---|
 | Apple TV, remote and access to the TV screen | You'll read a pairing PIN from the television. |
 | A Pi you can SSH into, with sudo access | It runs Docker and stays online for renewals. |
-| A Mac with Tailscale and a browser | You'll open a private tunnel to the dashboard. |
+| A computer with Tailscale, SSH and a browser | You'll open a private tunnel to the dashboard. |
 | A dedicated Apple Account with two-factor authentication | This signs SmartTube. Keep your everyday account on the TV. |
 
-I already had [Pi-hole and Unbound on the Pi](/2026/09/raspberry-pi-pihole-unbound-tailscale/). You can skip both for this guide. If you already have atvloadly running, jump to [the dashboard](#dashboard).
+**Set up remote access first.** If you haven't connected the Pi and your devices yet, follow [Join the same tailnet](/2026/09/raspberry-pi-pihole-unbound-tailscale/#join-tailnet) in my Raspberry Pi guide. Stop after the ping succeeds. SmartTube works without Pi-hole, Unbound or an exit node.
+
+I used a Mac. On Linux or Windows with OpenSSH installed, run the same `ssh` commands in your terminal. Commands labeled **on the Pi** run inside your SSH session. If you already have atvloadly running, jump to [the dashboard](#dashboard).
 
 ## 1. Check the connection from the Pi to the TV
 
@@ -177,4 +179,4 @@ My scheduler was configured to start trying with one day left. For the January 3
 - **If the deadline is close:** Wake the TV, repeat the ping from step 1 and run a manual refresh. Check the activity entry for any sign-in prompt or error.
 - **Once the devices share a LAN:** Try local discovery and a manual refresh. If discovery fails, repeat pairing with the local address before relying on local renewals.
 
-For a separate experiment using the same Pi, see [how to test Disney+ and Hulu ad blocking on Apple TV](/2026/12/disney-plus-hulu-pihole-apple-tv/).
+For a separate experiment using the same Pi, see [how to block ads on Disney+ with Pi-hole and watch Hulu through Disney+](/2026/12/disney-plus-hulu-pihole-apple-tv/).

@@ -1,8 +1,9 @@
 ---
-title: "Resurrecting a 2015 Raspberry Pi: Data Recovery, Pi-hole, Unbound and Tailscale"
+title: "How to set up Pi-hole on a Raspberry Pi with optional Unbound and Tailscale"
 date: 2026-09-11 17:00
+last_modified_at: 2026-12-31
 categories: [raspberry-pi]
-summary: A full account of rescuing data from a dead Raspberry Pi SD card on macOS, diagnosing an 11-year-old board that refused to boot, and turning it into a network-wide ad blocker with recursive DNS and remote filtering — including every failure along the way.
+summary: "Start with one device, extend DNS filtering to your home network and take it on the road. My starting point was an old Pi, an unreadable card and a board that refused to boot."
 tags:
     - raspberry-pi
     - pihole
@@ -17,7 +18,7 @@ author: Ayush Kumar Shah
 layout: longform
 ---
 
-I found my old Raspberry Pi 3 Model B (V1.2, 2015) in a drawer. The last time it ran was June 2021. I wanted two things from it: the files still sitting on its SD card, and a second life as something useful.
+I found my old Raspberry Pi 3 Model B (V1.2) in a drawer. The last time it ran was June 2021. I wanted two things from it: the files still sitting on its SD card, and a second life as something useful.
 
 Both took considerably longer than expected. This post documents the whole thing — the data recovery, a board that intermittently refused to boot, a two-hour debugging detour caused by a macOS privacy setting, an ad-blocking setup that hit a hard wall on AT&T hardware, and the workarounds that finally made it all work.
 
@@ -26,6 +27,21 @@ I've kept the failures in. They were most of the work, and the reasoning that re
 > **A note on placeholders.** Private addresses (`192.168.1.x`) are shown as-is, since they're the same on most home networks and make the commands concrete. Tailscale addresses and MAC addresses are redacted as `<PI_TS_IP>` and `b8:27:eb:xx:xx:xx`.
 
 ---
+
+## Choose your starting point
+
+If your Raspberry Pi already boots, you can go straight to the installation. Parts 1–4 tell the story of how I got mine that far.
+
+| What you have | Where to start | When to move on |
+|---|---|---|
+| An old card with files you need | [Recover files on macOS](#part-1--getting-the-data-off-an-ext4-sd-card-on-macos) | Open a few recovered files from your backup before reusing the card. |
+| A Pi that won't start | [Check the LEDs and power supply](#part-2--the-board-wouldnt-boot) | You can log in locally or over SSH. |
+| A working Pi with Raspberry Pi OS | [Install Pi-hole](#part-5--installing-pi-hole) | A client query appears in the dashboard. |
+| One device already filtered | [Roll out DNS to your home network](#network-dns) | A second device uses Pi-hole without manual setup. |
+| Devices away from home | [Add Tailscale](#part-7--tailscale-filtering-that-follows-you) | You see queries from a device off Wi-Fi. |
+| Working filtering with a public upstream | [Add Unbound](#part-8--unbound-recursive-dns) | Recursive resolution and the DNSSEC checks pass. |
+
+For home filtering, you can stop after Part 6. Parts 7 and 8 are independent. If you're coming here for streaming, return to [the Disney+ and Hulu guide](/2026/12/disney-plus-hulu-pihole-apple-tv/) once your device appears in the Query Log.
 
 ## Part 1 — Getting the data off an ext4 SD card on macOS
 
@@ -56,7 +72,7 @@ brew install e2fsprogs
 
 It's keg-only, so it lives at `/opt/homebrew/opt/e2fsprogs/sbin/debugfs`.
 
-**Find the partition:**
+**1. Identify the partition.** Run this on your Mac. My external card was `disk4`. Check the device name and capacity each time you connect yours.
 
 ```bash
 diskutil list
@@ -72,7 +88,7 @@ diskutil list
 
 `disk4s1` is the FAT boot partition — macOS mounts that natively. `disk4s2` is the ext4 root.
 
-**Browse it:**
+**2. Find the home directory.** Replace `disk4s2` with your Linux partition.
 
 ```bash
 sudo /opt/homebrew/opt/e2fsprogs/sbin/debugfs -R "ls -l /home" /dev/disk4s2
@@ -80,13 +96,13 @@ sudo /opt/homebrew/opt/e2fsprogs/sbin/debugfs -R "ls -l /home" /dev/disk4s2
 
 Modern Raspberry Pi OS has no default `pi` user, so check before assuming the path.
 
-**Copy a directory out:**
+**3. Copy a directory to the Mac.** Replace `pi` in the source path with the name you found. Use a new, empty destination.
 
 ```bash
 mkdir -p ~/Desktop/rpi_files
 sudo /opt/homebrew/opt/e2fsprogs/sbin/debugfs \
-  -R "rdump /home/pi /Users/YOU/Desktop/rpi_files" /dev/disk4s2
-sudo chown -R $(whoami) ~/Desktop/rpi_files
+  -R "rdump /home/pi $HOME/Desktop/rpi_files" /dev/disk4s2
+sudo chown -R "$(whoami)" "$HOME/Desktop/rpi_files"
 ```
 
 Notes that matter:
@@ -98,7 +114,7 @@ Notes that matter:
 
 **Result:** 465 MB recovered in about four minutes (~2 MB/s — a tree of many small files, so per-file overhead dominates).
 
-**Eject properly** — you never mounted anything, so `umount` doesn't apply:
+**4. Check the backup and eject the card.** Open several files on the Mac. Eject the whole disk after verifying your copy.
 
 ```bash
 diskutil eject /dev/disk4
@@ -307,48 +323,74 @@ Interestingly, the community AT&T/Pi-hole guide I found later carries exactly th
 
 ## Part 5 — Installing Pi-hole
 
-### Fixing apt first
+### 1. Prepare the Pi and reserve its address
 
-The interrupted cloud-init left a truncated package list:
+Start with a supported [Raspberry Pi OS installation](https://www.raspberrypi.com/documentation/computers/getting-started.html), a working connection and a user with sudo access. If you need to flash a card, use a spare or back it up first. Raspberry Pi Imager erases the target. Enable SSH during setup if you're working without a monitor.
 
-```
-E: Unable to parse package file /var/lib/apt/lists/...Packages (1)
-E: The package cache file is corrupted
-```
-
-`apt update` can't fix this, because the broken file is already on disk:
+Run these commands on the Pi. Keep the computer you'll use for the dashboard on the same network.
 
 ```bash
-sudo rm -rf /var/lib/apt/lists/*
-sudo rm -f /var/cache/apt/*.bin
-sudo apt-get clean
-sudo apt-get update
-sudo dpkg --configure -a
+ip -br address
+ip route show default
+sudo apt update
+sudo apt install -y curl dnsutils
 ```
 
-### Install
+Find the interface carrying the default route and its LAN address. In your router's DHCP settings, reserve that address for the Pi's Ethernet or Wi-Fi MAC. I used `192.168.1.218` at home. Substitute your own address throughout. If you can't reserve one, see [the manual option](#manual-ip) before pointing other devices at the Pi.
+
+### 2. Run the installer
+
+Follow the [official Pi-hole installation guide](https://docs.pi-hole.net/main/basic-install/). I use the download-first option below so I can review the script before running it with administrative privileges.
 
 ```bash
-curl -sSL https://install.pi-hole.net | bash
+curl -fsSL https://install.pi-hole.net -o basic-install.sh
+less basic-install.sh
 ```
 
-Choices worth thinking about:
-
-- **Upstream DNS** — I'd avoid Google here; routing every household DNS query to Google sits oddly with installing an ad blocker. Cloudflare or Quad9 are better fits. (This becomes moot in Part 8.)
-- **Query logging: yes.** Without it the most common Pi-hole task — "site X is broken, what got blocked?" — is impossible.
-- **Privacy level: 0 (show everything).** Higher levels strip exactly what the log is for. The "privacy" here is from whoever can see your dashboard, which is you.
-
-### The static IP trap
-
-Pi-hole's installer shows a "Static IP Needed" dialog, but on current Raspberry Pi OS **it doesn't configure anything** — its static-IP code targets `dhcpcd`, which has been replaced by NetworkManager. The dialog is advisory only.
-
-Verify what you actually have:
+Press `q` to leave the viewer. Once you're comfortable with the script, run it on the Pi.
 
 ```bash
-nmcli -t -g ipv4.method connection show netplan-eth0
+sudo bash basic-install.sh
 ```
 
-`auto` means DHCP. To pin it:
+1. Choose the active interface and confirm the address you reserved.
+2. Select an upstream DNS provider. I started with Cloudflare. Quad9 is another option. You can switch to Unbound later.
+3. Accept the suggested blocklist for the first run. Enable query logging if you want to see which client made each request. The log can reveal browsing activity, so choose the privacy level with your household in mind.
+4. Save the dashboard address and password shown at the end. To set a new password interactively, run `sudo pihole setpassword`.
+
+### 3. Verify Pi-hole before changing the router
+
+Run `pihole status` on the Pi. On a computer on the same LAN, open the dashboard. My example address was `http://192.168.1.218/admin/`. Sign in and open **Query Log**.
+
+Run the following on a Mac or Linux client with `dig`. Replace the example address first.
+
+```bash
+PI_IP=192.168.1.218
+dig @"$PI_IP" example.org
+dig @"$PI_IP" doubleclick.net
+```
+
+The first lookup should return an address. For the second, check **Query Log** to see whether your lists block that hostname. My configuration returned `0.0.0.0`. If yours allows it, pick a domain from your active deny list. The important check here is that both requests reached the Pi from the expected client.
+
+**Next:** These lookups explicitly chose a DNS server. To make everyday traffic use the same path, [configure the client or router](#network-dns). The following two notes cover problems I ran into during installation.
+
+### When apt fails before installation
+
+An interrupted cloud-init run left me with a truncated package list. I saw `E: Unable to parse package file` followed by `The package cache file is corrupted`. On a healthy Pi, skip this section.
+
+I first checked free space with `df -h /`. For a damaged package index, move the affected index out of `/var/lib/apt/lists/` after confirming no package manager is running, then run `sudo apt-get update`. If the earlier installation also left packages unconfigured, run `sudo dpkg --configure -a`. A repeated failure on the same card is a reason to investigate the storage and power supply.
+
+### When a router reservation is unavailable
+{: #manual-ip}
+
+I assumed the installer's static address reminder meant the address was already pinned. My Pi still used DHCP. On NetworkManager systems, find the active connection profile first.
+
+```bash
+nmcli -f NAME,DEVICE connection show --active
+nmcli -g ipv4.method connection show netplan-eth0
+```
+
+Replace `netplan-eth0` with your profile. `auto` is correct if you made a DHCP reservation. Otherwise, on a network you manage, pick an unused address outside the DHCP pool and use your own subnet prefix and gateway. Make the change from a local console because the connection can drop. These were my home settings after Pi-hole was answering locally.
 
 ```bash
 sudo nmcli connection modify netplan-eth0 ipv4.method manual \
@@ -358,24 +400,38 @@ sudo nmcli connection modify netplan-eth0 ipv4.method manual \
 sudo nmcli connection up netplan-eth0
 ```
 
-`ipv4.dns 127.0.0.1` makes the Pi use its own Pi-hole — the post-install step the docs describe via `/etc/dhcpcd.conf`, which no longer applies.
+Check the address again after rebooting. A profile managed by cloud-init may be regenerated. When I moved the Pi to a different network, this static address was the reason I lost access. Part 11 tells that story.
 
-> If cloud-init is still enabled, it will overwrite netplan-derived connections. Disable it (Part 3) before relying on this.
+## Part 6 — Set up network-wide DNS filtering
+{: #part-6--network-wide-filtering-and-why-it-failed}
 
-**Verify:**
+### 1. Point one device at Pi-hole
+{: #network-dns}
 
-```bash
-dig +short doubleclick.net @192.168.1.218   # 0.0.0.0 = blocked
-dig +short github.com @192.168.1.218        # real address
-```
+Write down the original DNS settings. Set the DNS server for one computer, phone or TV to the Pi's LAN address. For example, on an iPhone open **Settings → Wi-Fi → ⓘ → Configure DNS → Manual**, enter the Pi address as the resolver for that network and save. Choose **Automatic** to undo a change from automatic settings.
 
----
+Open a site you haven't visited recently and check for a new entry in **Query Log**. This time, let the app use its normal resolver. A direct `dig @server` check alone can't verify the client's configuration.
 
-## Part 6 — Network-wide filtering, and why it failed
+### 2. Distribute DNS through the router
 
-Per-device DNS works but doesn't cover new devices. The standard solution is to let Pi-hole serve DHCP so every client automatically receives it as their DNS server.
+1. Sign in to a router you administer. Save a copy of the current LAN and DHCP settings.
+2. Look for **LAN → DHCP server → DNS servers**. The exact labels vary. Set the DNS address handed to clients to the Pi's reserved IP. A WAN-only DNS setting may leave the router as the sole visible client.
+3. Leave an optional second DNS entry blank or use another filtering resolver. Clients can use any advertised resolver, even when the first one is healthy.
+4. Check what your router advertises for IPv6 DNS as well. Use a stable, reachable IPv6 address for Pi-hole if you advertise one.
+5. Save. Reconnect a second device to Wi-Fi or renew its DHCP lease. Confirm that a new lookup from that device appears in Pi-hole without configuring it by hand.
 
-**AT&T gateways don't allow changing the DNS handed to LAN clients.** No BGW model ever has. So DHCP takeover is the only route — and on my gateway it does not work.
+If the router only forwards DNS, you may see its address for multiple clients. That can still filter the network, but per-device groups need distinguishable clients. Devices using their own encrypted DNS, a VPN resolver or mobile data may bypass this configuration.
+
+### 3. Choose a fallback if the router locks DNS
+
+- **Keep router DHCP and configure individual devices.** This was my practical fallback. I added Tailscale for devices I took outside.
+- **Use Pi-hole for DHCP** only on a LAN you manage where clients can reach its DHCP service. Record the router address and DHCP pool, keep the Pi's address outside that pool, and have a way to reach the router locally. Disable the router's DHCP server before enabling **Settings → DHCP** in Pi-hole. Set the correct range and gateway. Renew one client and confirm its lease, DNS and internet access before moving on. See [Pi-hole's post-install guide](https://docs.pi-hole.net/main/post-install/).
+
+**Rollback:** If the client loses its lease, turn off Pi-hole DHCP, restore the router's previous DHCP and DNS settings and renew the lease. If you changed only DNS, restore the original resolver settings. Avoid leaving two independent DHCP servers active.
+
+### Where my gateway got in the way
+
+My AT&T gateway didn't let me change the DNS it distributed. I tried moving DHCP to Pi-hole. That was the start of an afternoon of checking settings that all looked right.
 
 ### What I tried
 
@@ -433,92 +489,68 @@ nameserver[1] : 192.168.1.254
 
 Even with DNS manually set to the Pi, **macOS preferred the IPv6 resolver the gateway advertised** via router advertisements. Queries went to AT&T and skipped Pi-hole entirely. A test domain resolved to a real address instead of `0.0.0.0`.
 
-This is the most common reason Pi-hole "doesn't work" on AT&T hardware.
+I eventually turned off IPv6 on that gateway as a workaround. On a router that lets you change IPv6 DNS advertisements, configure them first. Disabling IPv6 network-wide can affect unrelated services.
 
-**Fix at the gateway** — Home Network → IPv6:
-
-| Setting | Value |
-|---|---|
-| **IPv6** | **Off** |
-| DHCPv6 | Off |
-| DHCPv6 Prefix Delegation | Off |
-
-Turning it off at the gateway rather than per-device matters, because **iOS gives you no way to disable IPv6 per network**. Without this, an iPhone silently bypasses Pi-hole no matter what DNS you configure.
-
-**Verify:**
+On my Mac I checked the system resolver directly after reconnecting.
 
 ```bash
-dscacheutil -flushcache
 dscacheutil -q host -a name doubleclick.net
 ```
 
-You want `ip_address: 0.0.0.0` and `ipv6_address: ::` — both blocked.
+My blocking mode returned `0.0.0.0` and `::`. Compare with the Query Log before changing anything else. If only one browser behaves differently, check whether it uses its own secure DNS or a privacy relay.
 
-After this, every device pointed at the Pi is genuinely filtered. That recovered most of the value of "network-wide" without any DHCP changes.
-
-### Pointing devices at Pi-hole
-
-| Device | DNS to use |
-|---|---|
-| Stationary (Apple TV, consoles, desktops) | `192.168.1.218` |
-| Travels, runs Tailscale | Nothing — handled automatically (Part 7) |
-
-On iOS: Settings → Wi-Fi → ⓘ → Configure DNS → Manual.
-
-**Also turn off "Limit IP Address Tracking"** on that screen. That's iCloud Private Relay, which tunnels Safari's DNS through Apple and bypasses Pi-hole completely.
+I ended up pointing stationary devices at the Pi's LAN address and handling the ones I travel with through Tailscale. That gave me much of what I wanted without changing DHCP on this gateway.
 
 ---
 
 ## Part 7 — Tailscale: filtering that follows you
 
-A LAN address only works on the LAN. Leave the house and your phone falls back to the carrier's DNS. iOS doesn't even offer a DNS field for cellular.
+This section is optional. If you just want to SSH into a remote Pi for [SmartTube signing](/2026/12/apple-tv-smarttube-raspberry-pi-tailscale/), finish step 1 and leave the DNS settings alone. To use Pi-hole away from home, continue through step 4.
 
-[Tailscale](https://tailscale.com/) fixes this by giving the Pi an address reachable from anywhere.
+### 1. Join the same tailnet
+{: #join-tailnet}
 
-### On the Pi
+On the Pi, follow the [Tailscale Linux installer](https://tailscale.com/download/linux) and authenticate with the link it prints.
 
 ```bash
 curl -fsSL https://tailscale.com/install.sh | sh
-sudo tailscale up          # prints a URL to authenticate
-tailscale ip -4            # e.g. <PI_TS_IP>
+sudo tailscale up
+tailscale ip -4
 ```
 
-### The step that's easy to miss
-
-Pi-hole defaults to `dns.listeningMode = LOCAL`, meaning it only answers queries from its own subnet. Tailscale clients arrive from `100.64.0.0/10` — a different range — so Pi-hole **refuses them silently**, and it looks like Tailscale is broken when it isn't.
+Install Tailscale on each remote device, sign in to the same tailnet and connect. Check [Machines](https://login.tailscale.com/admin/machines) for both endpoints. Use the Pi's Tailscale address in place of `<PI_TS_IP>` below. From a Mac with the Tailscale CLI available, run the following commands.
 
 ```bash
-sudo pihole-FTL --config dns.listeningMode ALL
-sudo systemctl restart pihole-FTL
+PI_TS_IP='<PI_TS_IP>'
+tailscale ping --c 3 "$PI_TS_IP"
 ```
 
-`ALL` is fine on a machine reachable only via your LAN and your private Tailnet. Never expose port 53 to the internet with this set.
+A reply confirms connectivity. If all you need is SSH, use `ssh username@<PI_TS_IP>` with your own values.
 
-### In the Tailscale admin console
+### 2. Verify DNS from a connected computer
 
-At **login.tailscale.com/admin/dns**:
-
-1. **Add nameserver → Custom** → the Pi's Tailscale IP
-2. Turn **Override DNS servers** **ON**
-
-Without that toggle, devices only use the Pi for Tailnet-internal names.
-
-**Use only that one nameserver.** Tailscale distributes queries across all listed nameservers, so adding a public fallback would let a share of your traffic bypass Pi-hole entirely.
-
-### On clients
+Use the same terminal so the address from step 1 is still set.
 
 ```bash
-brew install --cask tailscale   # macOS
+dig @"$PI_TS_IP" example.org
 ```
 
-Plus the app from the App Store on iOS. Same account everywhere.
+Check for an answer and a matching request in Pi-hole. If the ping works but this query times out, check tailnet permissions, firewall access for UDP and TCP port 53, and Pi-hole's interface settings. A Pi-hole configured to answer only local subnets can reject remote clients.
 
-**Verify:**
+On my Pi I used `dns.listeningMode ALL`. That can expose a resolver to anyone able to reach it. Before considering that mode, restrict DNS to trusted clients on the LAN and tailnet, including IPv6. Never forward port 53 from the public internet. If the direct lookup already works, keep your current setting. See [Tailscale's Pi-hole guide](https://tailscale.com/docs/solutions/block-ads-all-devices-anywhere-using-raspberry-pi).
 
-```bash
-tailscale status
-dig +short doubleclick.net      # 0.0.0.0, wherever you are
-```
+### 3. Configure tailnet DNS
+
+1. Record the current configuration in [Tailscale DNS](https://login.tailscale.com/admin/dns). Changes to global DNS can affect other people on the tailnet.
+2. Under **Nameservers**, add a **Custom** global nameserver using the Pi's Tailscale IP. Leave **Restrict to domain** off for general filtering.
+3. Enable **Override DNS servers** if you want clients that accept tailnet DNS to use this resolver instead of their local DNS. Keep all global resolvers filtered if you need consistent blocking.
+4. If you use an exit node, edit the Pi-hole nameserver and enable **Use with exit node** so that entry remains active. [Tailscale's DNS documentation](https://tailscale.com/docs/reference/dns-in-tailscale#nameservers-and-exit-nodes) explains the default behavior.
+
+### 4. Verify a real request away from home
+
+On your phone, turn Wi-Fi off, leave Tailscale connected and check that **Use Tailscale DNS** is enabled. Visit a site you haven't opened recently. Look for the new request in Pi-hole and confirm which client it lists. Switch Wi-Fi back on when you're finished.
+
+If the Pi goes offline, [Part 12](#part-12--the-command-i-wish-id-known-on-day-one) shows how to temporarily stop using the tailnet DNS settings on just one device.
 
 ### What you get
 
@@ -537,25 +569,21 @@ Keeping the manual `192.168.1.218` on your home WiFi is a useful backstop for wh
 
 ## Part 8 — Unbound: recursive DNS
 
-Pi-hole filters, but it still **forwards** everything it doesn't block to an upstream resolver. That upstream sees every domain your household looks up — a complete browsing record tied to your home IP.
-
-You're blocking ad companies from tracking you while handing the same information to one company in a single stream.
-
-[Unbound](https://docs.pi-hole.net/guides/dns/unbound/) resolves recursively instead, walking down from the root servers itself.
+If you're happy with a public upstream resolver, you can stop here. I wanted to run my own. [Unbound](https://docs.pi-hole.net/guides/dns/unbound/) follows DNS referrals and caches the results locally. Pi-hole still handles the filtering.
 
 **Before:** `Mac → Pi-hole → Cloudflare → answer`
 
-**After:** `Mac → Pi-hole → unbound → root → .com → github.com's nameservers`
+**After:** `Mac → Pi-hole → Unbound → DNS hierarchy`
 
-No single party sees the whole picture. The root servers learn only that someone asked about `.com`; the `.com` servers learn about one domain, not the rest of your browsing.
+Record the working upstream settings first. Keep them until you've tested Unbound directly. On a managed network, check that outbound DNS queries to authoritative servers are permitted.
 
-### Install and configure
+### 1. Install Unbound and configure its local listener
 
 ```bash
 sudo apt install -y unbound
 ```
 
-`dns-root-data` comes with it and keeps root hints current automatically.
+On my Debian install, `dns-root-data` supplied the root hints. Check for an existing `pi-hole.conf` and back it up before writing the example below. Use `do-ip6: no` if your Pi lacks working IPv6 connectivity.
 
 ```bash
 sudo tee /etc/unbound/unbound.conf.d/pi-hole.conf > /dev/null <<'EOF'
@@ -592,16 +620,18 @@ server:
 EOF
 ```
 
-On Debian Bullseye and later, stop resolvconf fighting it:
+If Debian's `resolvconf` generates a forwarding configuration, check the [distribution-specific instructions](https://docs.pi-hole.net/guides/dns/unbound/) before proceeding. I had to deal with this on my setup. You can skip that fix if the service and generated file are absent.
+
+### 2. Check the configuration and restart
 
 ```bash
-sudo systemctl disable --now unbound-resolvconf.service
-sudo sed -Ei 's/^unbound_conf=/#unbound_conf=/' /etc/resolvconf.conf
-sudo rm -f /etc/unbound/unbound.conf.d/resolvconf_resolvers.conf
-sudo systemctl restart unbound
+sudo unbound-checkconf && sudo systemctl restart unbound
+systemctl is-active unbound
 ```
 
-### Test before switching
+Continue when the check passes and the service is `active`.
+
+### 3. Test before switching
 
 This matters — if unbound isn't answering and you've already removed the other upstreams, DNS stops for every device.
 
@@ -615,15 +645,16 @@ The **SERVFAIL is the success case** — that domain has a deliberately broken s
 
 The very first query may time out while unbound builds its trust chain from cold. Retry once.
 
-### Point Pi-hole at it
+### 4. Switch Pi-hole to Unbound
 
-Admin → **Settings → DNS** → Custom DNS servers → `127.0.0.1#5335`, and **untick every other upstream**.
-
-> Leaving Cloudflare ticked alongside means Pi-hole load-balances across all of them — roughly two thirds of your DNS would still go to Cloudflare, defeating the point entirely.
+1. In **Settings → DNS**, enter `127.0.0.1#5335` under **Custom DNS servers**.
+2. Deselect the other upstream resolvers and save. Leaving one selected lets some queries bypass Unbound.
+3. Open a new site from a client. In **Query Log**, look for an uncached query forwarded to `127.0.0.1#5335`.
+4. If resolution fails, restore the previous upstream settings and repeat step 3's direct checks.
 
 ### What it costs
 
-First lookup of a new domain is a few hundred milliseconds slower while unbound walks the hierarchy. Cached lookups are then *faster* than before, since the answer is on your own LAN. `prefetch: yes` refreshes popular entries before they expire.
+On my network, the first lookup could take a few hundred milliseconds longer while Unbound walked the hierarchy. Repeated lookups were fast once the answer was cached. `prefetch: yes` refreshes popular entries before they expire.
 
 There's no fallback resolver — but unbound runs on the same machine as Pi-hole, so they fail together anyway.
 
@@ -775,7 +806,7 @@ For anyone tempted by a bigger project: [Immich](https://immich.app/) (self-host
 
 ---
 
-## Final setup
+## My original home setup
 
 | Component | Role |
 |---|---|
@@ -785,7 +816,7 @@ For anyone tempted by a bigger project: [Immich](https://immich.app/) (self-host
 | **Tailscale** | Filtering on any network, remote SSH + admin |
 | **Gateway IPv6** | Disabled — closes the bypass |
 
-Query path: **client → Pi-hole (filter) → unbound (recursive) → authoritative nameservers.** No third-party resolver sees the traffic.
+Query path: **client → Pi-hole (filter) → unbound (recursive) → authoritative nameservers.** The Pi handles recursion instead of sending every cache miss to a public resolver.
 
 ## What I'd tell myself at the start
 
@@ -797,7 +828,7 @@ Query path: **client → Pi-hole (filter) → unbound (recursive) → authoritat
 6. **Check IPv6 early.** It silently defeated Pi-hole while every IPv4 test passed.
 7. **Know when to stop.** Network-wide DHCP was genuinely impossible on this gateway. Tailscale delivered more practical value than the thing I'd originally set out to build.
 
-An 11-year-old board, a $10 power supply, and a weekend. It now filters DNS for every device I own, anywhere in the world, and nothing about my browsing leaves the house.
+An old board, a $10 power supply, and a weekend. It now filters DNS for every device I own, anywhere in the world, and I can see which DNS requests were blocked.
 
 ---
 
@@ -823,15 +854,20 @@ sudo sysctl -p /etc/sysctl.d/99-tailscale.conf
 
 Without this, both features appear configured and simply don't route.
 
-### Advertise them
+### Advertise only what you need
+
+For an optional exit node, run the following on the Pi. Use a network where you have permission to forward traffic.
 
 ```bash
-sudo tailscale set --advertise-exit-node --advertise-routes=192.168.1.254/32
+sudo tailscale set --advertise-exit-node
 ```
 
-`tailscale set` preserves your other settings, unlike `tailscale up`, which resets unmentioned flags to defaults. I learned that the hard way — an unrelated `tailscale up` silently reverted a client-side setting I'd changed minutes earlier.
+1. Open [Tailscale Machines](https://login.tailscale.com/admin/machines), find the Pi and choose **⋯ → Edit route settings**. Approve **Use as exit node** if needed.
+2. On the client, choose the Pi under **Exit Node**. On Apple TV, the active selection appears in blue. Choose **Disable** in that section to return to local internet while staying connected to Tailscale.
+3. If you also use Pi-hole, check **Use with exit node** on its nameserver in [Tailscale DNS](https://login.tailscale.com/admin/dns). Confirm a new request in Query Log.
+4. To stop offering the Pi as a gateway to everyone, run `sudo tailscale set --advertise-exit-node=false` on the Pi.
 
-Then **approve them in the admin console** — Machines → your device → Edit route settings. Advertising alone does nothing; they stay dormant until approved. The device won't appear in `tailscale exit-node list` on other machines until you do.
+I originally advertised the router's address too. That was a separate choice for reaching its admin page. If you need a subnet route, see the /32 example below and approve that route separately. Leave it out for ordinary DNS filtering.
 
 Verify what's actually advertised:
 
@@ -861,11 +897,11 @@ Ads are blocked, but the café's router still sees **which sites you connect to*
 phone → encrypted tunnel → your Pi → your home internet → the internet
 ```
 
-The local network sees one encrypted connection and nothing else.
+For traffic routed through the exit node, the local network can see the tunnel endpoint, timing and volume of traffic.
 
 | | DNS only | Exit node |
 |---|---|---|
-| Ad blocking | ✅ | ✅ |
+| Pi-hole filtering | If the client uses Pi-hole | Check the selected resolver and Query Log |
 | Local network sees destinations | **yes** | no |
 | Apparent IP | the café's | **your home** |
 | Speed | unaffected | capped by home upload |
@@ -878,7 +914,7 @@ That "apparent IP" row is more useful than it sounds — banks that flag unfamil
 
 **Captive portals break.** Hotel and café login pages need to intercept your traffic *before* you have internet. With the tunnel up, your traffic never reaches them, and it looks like the WiFi is broken. Turn the exit node off, log in, turn it back on.
 
-**You lose the local network.** No AirPlay to a hotel TV, no printing at an office.
+**Local devices can become unreachable.** Check the client’s LAN access setting if you need to print or cast on a trusted local network.
 
 **It does not save mobile data.** I assumed routing through home broadband would spare my cellular allowance. It doesn't — the bytes still travel over cellular to *reach* home. WireGuard's headers mean you use about 4–6% *more*. What actually saves mobile data is the ad blocking, which works with the exit node off.
 
@@ -888,18 +924,12 @@ So it's a toggle, not a setting: on for untrusted WiFi, off on cellular and at h
 
 A subnet route lets your Tailnet reach devices that can't run Tailscale themselves — a router admin page, a NAS, an IP camera.
 
-The obvious move is advertising your whole LAN:
+I considered advertising the whole `192.168.1.0/24` network. Many home networks use that range. A route to the entire subnet can conflict with a network you visit.
+
+For my router alone, the command was below. It replaces the advertised subnet list, so include any other routes you need to retain.
 
 ```bash
---advertise-routes=192.168.1.0/24
-```
-
-Don't. `192.168.1.0/24` is the most common home range there is, so the moment you're on another network using it — a hotel, a friend's house — your device has two conflicting meanings for the same address and routing gets ambiguous.
-
-Advertise only what you need:
-
-```bash
---advertise-routes=192.168.1.254/32
+sudo tailscale set --advertise-routes=192.168.1.254/32
 ```
 
 Almost everything else on a home network turns out not to be worth reaching remotely anyway. AirPlay, Chromecast, HomeKit and Sonos discovery all depend on **mDNS multicast, which doesn't cross subnet routing at all** — so an Apple TV gains nothing from it. What does work is anything reached by IP: web admin pages, SSH, file shares. In my case that was exactly one address, the router.
@@ -967,19 +997,20 @@ sudo tailscale set --advertise-exit-node=false --advertise-routes=
 
 Note this runs on the Pi, not the client. `--advertise-*` configures what *that* device offers; `--accept-dns` and `--exit-node` are client-side choices.
 
-**The open resolver.** Part 7 sets `dns.listeningMode ALL` so Tailscale clients can reach Pi-hole. On a network you don't control, that means answering DNS for anyone who can reach you — and universities scan for open resolvers, because they get harvested for amplification attacks.
+**The open resolver.** My setup in Part 7 used `dns.listeningMode ALL` so Tailscale clients can reach Pi-hole. On a network you don't control, that means answering DNS for anyone who can reach you — and universities scan for open resolvers, because they get harvested for amplification attacks.
 
 A firewall is safer than changing the listening mode, which can stop Pi-hole answering on `127.0.0.1` and break the machine's own DNS:
 
+**Use a local keyboard for these commands.** Enabling a firewall remotely can disconnect your SSH session. This example is for a Pi serving only the tailnet.
+
 ```bash
 sudo apt install -y ufw
-sudo ufw allow in on tailscale0    # your own devices
+sudo ufw allow in on tailscale0    # access from the tailnet
 sudo ufw allow in on lo            # Pi-hole ↔ unbound internally
-sudo ufw allow 22/tcp              # don't lock yourself out
 sudo ufw enable
 ```
 
-`ufw` blocks incoming by default and leaves outgoing alone, so those three rules become the whole guest list. Run it at the keyboard — `ufw enable` takes effect instantly.
+This example assumes a default-deny inbound policy and allows connections from the tailnet, including SSH. Inspect existing rules with `sudo ufw status verbose`. A LAN that also needs DNS or SSH requires its own restricted rules before enabling the firewall.
 
 ### It connected directly, which I didn't expect
 
@@ -1002,7 +1033,7 @@ tailscale status | grep ' pi '
 
 When the Pi was offline, every device that used it for DNS lost the internet. Not "no ad blocking" — no name resolution at all, so nothing loaded. Turning Tailscale on made it worse, because that's what applies the DNS override.
 
-The fix is one flag:
+On a Tailscale client whose local network has its own working DNS resolver, I used this command. If the router also distributes the offline Pi as the only DNS server, restore a working LAN resolver first.
 
 ```bash
 tailscale set --accept-dns=false
@@ -1029,7 +1060,7 @@ Check the current state with:
 tailscale debug prefs | grep -i CorpDNS
 ```
 
-`true` means it's using your Pi-hole.
+`true` means the client accepts tailnet DNS. Check the actual resolver in `tailscale dns status` and confirm a lookup in Pi-hole.
 
 ## Part 13 — Two smaller corrections
 
@@ -1047,7 +1078,8 @@ The default 128 MB is a large slice of a 1 GB board; 64 MB is plenty. `MAIL=fals
 
 **Passwordless sudo was never configured**, despite `sudo -n true` appearing to succeed. That was sudo's credential cache from a recent password entry, not a rule. `/etc/sudoers.d/` was empty of any NOPASSWD entry, because the cloud-init config had `sudo: null`. Worth checking in a *fresh* session before concluding anything about sudo behaviour.
 
-## Where it stands now
+## My setup just after the move
+{: #where-it-stands-now}
 
 | | |
 |---|---|
@@ -1062,7 +1094,7 @@ The default 128 MB is a large slice of a 1 GB board; 64 MB is plenty. `MAIL=fals
 1. **A static IP is a liability on any machine that might move.** Tailscale gives you a permanent address that doesn't care about the network. Use DHCP for the LAN and the Tailscale IP for everything else.
 2. **Know your escape hatch before you need it.** `--accept-dns=false` turns "my whole setup is down" into a ten-second fix. I spent an evening working around a problem that had a one-line answer.
 3. **Verify, don't assume, on someone else's network.** I expected client isolation and relaying; I got direct peer-to-peer at 7 ms. I also assumed the university blocked outbound port 53 — it doesn't. Both theories were wrong, and testing took a minute each.
-4. **`tailscale up` resets flags you didn't mention.** Use `tailscale set` to change one thing.
+4. **Change one setting at a time.** I now use `tailscale set` when I only need to adjust one preference.
 5. **Turn off what doesn't belong.** An exit node on institutional infrastructure, a stale route to a network you've left, a DNS resolver answering strangers — none of these announce themselves as problems until they are.
 
 ---
@@ -1142,7 +1174,7 @@ That unlocked the real diagnostic — testing one interface in isolation while t
 ```bash
 curl --interface en10 -s -o /dev/null -w "%{http_code}\n" http://example.com
 ping -b en10 1.1.1.1
-dig -b <THAT_IFACE_IP> github.com @<SOME_RESOLVER>
+dig -b "<THAT_IFACE_IP>" github.com @"<SOME_RESOLVER>"
 ```
 
 > If you take one thing from this section: **`--interface` and `-b` let you probe a broken path without giving up the working one.** Every earlier attempt either knocked me offline or had both interfaces interfering.
