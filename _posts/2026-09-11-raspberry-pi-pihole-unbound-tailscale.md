@@ -1,5 +1,5 @@
 ---
-title: "How to set up Pi-hole on a Raspberry Pi with optional Unbound and Tailscale"
+title: "How I Resurrected an Old Raspberry Pi and Built a Network-Wide Ad Blocker with Pi-hole, Unbound and Tailscale"
 date: 2026-09-11 17:00
 last_modified_at: 2026-12-31
 categories: [raspberry-pi]
